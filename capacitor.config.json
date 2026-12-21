@@ -1,0 +1,8 @@
+{
+  "appId": "com.furinami.recap",
+  "appName": "Furinami Recap",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
