@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Furinami Recap</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --text: #1f2430;
+      --muted: #667085;
+      --accent: #2563eb;
+      --danger: #dc2626;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+    }
+    h1 { font-size: 1.2rem; margin: 0 0 12px; }
+    h2 { font-size: 0.95rem; margin: 0 0 10px; color: var(--muted); }
+    label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px; color: var(--muted); }
+    input, select, button, textarea {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); font-size: 0.95rem; margin-bottom: 10px;
+    }
+    button {
+      background: var(--accent); color: #fff; font-weight: 600; border: none; cursor: pointer;
+    }
+    button.secondary { background: #eef2ff; color: var(--accent); }
+    button.danger { background: #fee2e2; color: var(--danger); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .item-box {
+      border: 1px dashed var(--border); border-radius: 10px; padding: 10px; margin-bottom: 10px;
+    }
+    #previewImg { max-width: 100%; border-radius: 10px; margin-top: 6px; display: none; }
+    #status { font-size: 0.85rem; color: var(--muted); margin-top: 4px; white-space: pre-wrap; }
+    details summary { font-weight: 600; cursor: pointer; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Furinami Recap</h1>
+    <details>
+      <summary>Pengaturan Google Sheets (Apps Script)</summary>
+      <label>URL Web App Apps Script (/exec)</label>
+      <input type="url" id="scriptUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+      <label>Nama Tab Sheet</label>
+      <input type="text" id="sheetName" value="READY STOCK JULY 2026" />
+      <button type="button" class="secondary" onclick="saveSettings()">Simpan Pengaturan</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>1. Upload Screenshot Shopee / TikTok</h2>
+    <input type="file" id="imageInput" accept="image/*" />
+    <img id="previewImg" alt="Preview Screenshot" />
+    <button type="button" id="scanBtn" onclick="runOCR()">Baca Teks (OCR Lokal)</button>
+    <div id="status">Pilih screenshot untuk mulai membaca otomatis.</div>
+  </div>
+
+  <div class="card">
+    <h2>2. Cek & Koreksi Data Order</h2>
+    <div class="row">
+      <div>
+        <label>Platform</label>
+        <select id="platform">
+          <option value="TIKTOK">TIKTOK</option>
+          <option value="SHOPEE">SHOPEE</option>
+          <option value="BCA">BCA</option>
+        </select>
+      </div>
+      <div>
+        <label>Tanggal (misal: 20 Dec)</label>
+        <input type="text" id="orderDate" placeholder="20 Dec" />
+      </div>
+    </div>
+
+    <label>Username Pembeli (NAME)</label>
+    <input type="text" id="customerName" placeholder="BGHANSSS" />
+
+    <div id="itemsContainer"></div>
+    <button type="button" class="secondary" onclick="addItem()">+ Tambah Item (Multi-Item Order)</button>
+
+    <label style="margin-top:8px;">Payment / Penghasilan Akhir (Manual / Auto Shopee)</label>
+    <input type="number" id="paymentAmount" placeholder="Contoh: 15944 (boleh kosong)" />
+
+    <button type="button" onclick="sendToSheet()">Simpan ke Google Sheets</button>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Lihat Teks Mentah OCR (untuk debug)</summary>
+      <textarea id="rawText" rows="6" readonly></textarea>
+    </details>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
