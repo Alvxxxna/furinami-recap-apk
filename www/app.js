@@ -35,7 +35,7 @@ function addItem(prefill = {}) {
   div.className = 'item-box';
   div.innerHTML = `
     <label>Nama Item / Varian</label>
-    <input type="text" class="item-name" placeholder="PINK DOMO / RETRO FISH" value="${prefill.name || ''}" />
+    <input type="text" class="item-name" placeholder="Nama varian (otomatis dari posisi produk)" value="${escapeAttr(prefill.name || '')}" />
     <div class="row">
       <div>
         <label>Kategori</label>
@@ -63,6 +63,14 @@ function addItem(prefill = {}) {
     </div>
   `;
   container.appendChild(div);
+}
+
+function escapeAttr(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 async function runOCR() {
@@ -96,14 +104,38 @@ async function runOCR() {
   }
 }
 
+function cleanVariantName(raw) {
+  return raw
+    .split(',')[0]
+    .replace(/(necklace|keychain|gantungan|kunci|kalung|handmade|clay|furinami)/gi, '')
+    .replace(/x\d+/gi, '')
+    .replace(/^[\s\-–—:|/]+|[\s\-–—:|/]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
 function parseOrderText(text) {
   const lower = text.toLowerCase();
-  const isShopee = lower.includes('rincian pesanan') || lower.includes('penghasilan akhir') || lower.includes('shopee');
+  const isShopee =
+    lower.includes('rincian pesanan') ||
+    lower.includes('penghasilan akhir') ||
+    lower.includes('atur pengiriman') ||
+    lower.includes('no. pesanan') ||
+    lower.includes('shopee');
+
   document.getElementById('platform').value = isShopee ? 'SHOPEE' : 'TIKTOK';
 
-  // Ambil Tanggal
+  const lines = text
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  // 1. Tanggal
   let formattedDate = '';
-  const shopeeDate = text.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|Mei|May|Jun|Jul|Agu|Agt|Aug|Sep|Okt|Oct|Nov|Des|Dec)\s+\d{4}/i);
+  const shopeeDate = text.match(
+    /(\d{1,2})\s+(Jan|Feb|Mar|Apr|Mei|May|Jun|Jul|Agu|Agt|Aug|Sep|Okt|Oct|Nov|Des|Dec)\s+\d{4}/i
+  );
   const tiktokDate = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
 
   if (shopeeDate) {
@@ -115,37 +147,82 @@ function parseOrderText(text) {
   }
   if (formattedDate) document.getElementById('orderDate').value = formattedDate;
 
-  // Ambil Penghasilan Akhir (khusus Shopee)
+  // 2. Payment / Penghasilan Akhir (Shopee)
   if (isShopee) {
     const payMatch = text.match(/Penghasilan\s*Akhir[^\d]*Rp?\s*([\d.,]+)/i);
-    if (payMatch) {
-      document.getElementById('paymentAmount').value = payMatch[1].replace(/[^\d]/g, '');
-    }
+    document.getElementById('paymentAmount').value = payMatch
+      ? payMatch[1].replace(/[^\d]/g, '')
+      : '';
   } else {
     document.getElementById('paymentAmount').value = '';
   }
 
-  // Deteksi kategori default dari kata kunci
-  const category = (lower.includes('keychain') || lower.includes('gantungan')) ? 'KEYCHAIN' : 'NECKLACE';
-
-  // Ambil username pembeli sederhana (TikTok: baris setelah "Customer")
-  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  // 3. Username Pembeli (posisi konsisten per platform)
   let guessedName = '';
-  if (!isShopee) {
-    const idx = lines.findIndex(l => /^customer$/i.test(l));
+  if (isShopee) {
+    const anchorIdx = lines.findIndex((l) =>
+      /furinami|kalung|keychain|gantungan|necklace/i.test(l)
+    );
+    for (let i = anchorIdx > 0 ? anchorIdx - 1 : lines.length - 1; i >= 0; i--) {
+      const candidate = lines[i].replace(/[^a-zA-Z0-9._]/g, '');
+      if (
+        candidate.length >= 3 &&
+        !/^(cod|bayar|di|tempat|rincian|pesanan|salin|atur|pengiriman|metode|pembayaran|informasi|subtotal)$/i.test(candidate)
+      ) {
+        guessedName = candidate;
+        break;
+      }
+    }
+  } else {
+    const idx = lines.findIndex((l) => /^customer$/i.test(l));
     if (idx !== -1 && lines[idx + 1]) {
       guessedName = lines[idx + 1].replace(/[^a-zA-Z0-9._]/g, '');
     }
   }
-  if (guessedName) document.getElementById('customerName').value = guessedName.toUpperCase();
+  if (guessedName) {
+    document.getElementById('customerName').value = guessedName.toUpperCase();
+  }
 
-  // Deteksi qty (x1, x2, dll)
+  // 4. Varian / Nama Item (berbasis posisi relatif terhadap judul produk / x1 / Rp)
+  let guessedVariant = '';
+  const productIdx = lines.findIndex((l) =>
+    /furinami|kalung|keychain|gantungan|necklace/i.test(l)
+  );
+
+  if (productIdx !== -1) {
+    // Cek baris tepat di bawah judul produk (posisi standar Shopee/TikTok)
+    for (let offset = 1; offset <= 3; offset++) {
+      const cand = lines[productIdx + offset];
+      if (!cand) continue;
+      if (/^(rp|x\d+|live:|seller-signed|no\.|waktu)/i.test(cand)) continue;
+      const cleaned = cleanVariantName(cand);
+      if (cleaned.length >= 2) {
+        guessedVariant = cleaned;
+        break;
+      }
+    }
+  }
+
+  if (!guessedVariant) {
+    const variantLine = lines.find((l) => /,\s*(necklace|keychain|gantungan)/i.test(l));
+    if (variantLine) guessedVariant = cleanVariantName(variantLine);
+  }
+
+  // 5. Kategori & Qty
+  const category =
+    lower.includes('keychain') || lower.includes('gantungan')
+      ? 'KEYCHAIN'
+      : 'NECKLACE';
   const qtyMatch = text.match(/\bx(\d+)\b/i);
   const qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 1;
 
-  // Reset item container dengan 1 item hasil tebakan awal
   document.getElementById('itemsContainer').innerHTML = '';
-  addItem({ category, qty, price: 14000 });
+  addItem({
+    name: guessedVariant,
+    category,
+    qty,
+    price: 14000
+  });
 }
 
 async function sendToSheet() {
