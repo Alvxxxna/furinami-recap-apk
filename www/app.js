@@ -29,13 +29,21 @@ function setStatus(msg) {
   document.getElementById('status').textContent = msg;
 }
 
+function escapeAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function addItem(prefill = {}) {
   const container = document.getElementById('itemsContainer');
   const div = document.createElement('div');
   div.className = 'item-box';
   div.innerHTML = `
     <label>Nama Item / Varian</label>
-    <input type="text" class="item-name" placeholder="Nama varian (otomatis dari posisi produk)" value="${escapeAttr(prefill.name || '')}" />
+    <input type="text" class="item-name" placeholder="STAR GWEN" value="${escapeAttr(prefill.name || '')}" />
     <div class="row">
       <div>
         <label>Kategori</label>
@@ -65,12 +73,25 @@ function addItem(prefill = {}) {
   container.appendChild(div);
 }
 
-function escapeAttr(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+async function preprocessImage(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = bitmap.width < 1200 ? 1200 / bitmap.width : 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+  // Tingkatkan kontras ringan agar teks kecil (username & varian) lebih tajam di OCR
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const boosted = gray > 215 ? 255 : gray < 50 ? 0 : Math.min(255, Math.max(0, (gray - 128) * 1.35 + 128));
+    d[i] = d[i + 1] = d[i + 2] = boosted;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
 }
 
 async function runOCR() {
@@ -82,10 +103,11 @@ async function runOCR() {
 
   const btn = document.getElementById('scanBtn');
   btn.disabled = true;
-  setStatus('Memulai OCR lokal... (pertama kali butuh download data bahasa)');
+  setStatus('Menyiapkan gambar & menjalankan OCR lokal...');
 
   try {
-    const result = await Tesseract.recognize(file, 'eng+ind', {
+    const processed = await preprocessImage(file);
+    const result = await Tesseract.recognize(processed, 'eng', {
       logger: (m) => {
         if (m.status === 'recognizing text') {
           setStatus(`Membaca teks: ${Math.round(m.progress * 100)}%`);
@@ -96,23 +118,12 @@ async function runOCR() {
     const text = result.data.text || '';
     document.getElementById('rawText').value = text;
     parseOrderText(text);
-    setStatus('Selesai membaca! Silakan cek & koreksi kolom di bawah sebelum simpan.');
+    setStatus('Selesai membaca! Cek username, varian, kategori, dan qty di bawah.');
   } catch (err) {
     setStatus('Gagal membaca gambar: ' + err.message);
   } finally {
     btn.disabled = false;
   }
-}
-
-function cleanVariantName(raw) {
-  return raw
-    .split(',')[0]
-    .replace(/(necklace|keychain|gantungan|kunci|kalung|handmade|clay|furinami)/gi, '')
-    .replace(/x\d+/gi, '')
-    .replace(/^[\s\-–—:|/]+|[\s\-–—:|/]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toUpperCase();
 }
 
 function parseOrderText(text) {
@@ -127,7 +138,7 @@ function parseOrderText(text) {
   document.getElementById('platform').value = isShopee ? 'SHOPEE' : 'TIKTOK';
 
   const lines = text
-    .split('\n')
+    .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 
@@ -157,72 +168,66 @@ function parseOrderText(text) {
     document.getElementById('paymentAmount').value = '';
   }
 
-  // 3. Username Pembeli (posisi konsisten per platform)
-  let guessedName = '';
-  if (isShopee) {
-    const anchorIdx = lines.findIndex((l) =>
-      /furinami|kalung|keychain|gantungan|necklace/i.test(l)
-    );
-    for (let i = anchorIdx > 0 ? anchorIdx - 1 : lines.length - 1; i >= 0; i--) {
-      const candidate = lines[i].replace(/[^a-zA-Z0-9._]/g, '');
-      if (
-        candidate.length >= 3 &&
-        !/^(cod|bayar|di|tempat|rincian|pesanan|salin|atur|pengiriman|metode|pembayaran|informasi|subtotal)$/i.test(candidate)
-      ) {
-        guessedName = candidate;
+  // 3. Username (Kotak Hitam)
+  let username = '';
+  if (!isShopee) {
+    const custIdx = lines.findIndex((l) => /^customer$/i.test(l));
+    for (let i = custIdx >= 0 ? custIdx + 1 : 0; i < Math.min(lines.length, (custIdx >= 0 ? custIdx + 4 : lines.length)); i++) {
+      const cleaned = lines[i].replace(/[^a-zA-Z0-9._]/g, '');
+      if (cleaned.length >= 3 && !/^(contact|shipping|address|order|details)$/i.test(cleaned)) {
+        username = cleaned;
         break;
       }
     }
   } else {
-    const idx = lines.findIndex((l) => /^customer$/i.test(l));
-    if (idx !== -1 && lines[idx + 1]) {
-      guessedName = lines[idx + 1].replace(/[^a-zA-Z0-9._]/g, '');
-    }
-  }
-  if (guessedName) {
-    document.getElementById('customerName').value = guessedName.toUpperCase();
-  }
-
-  // 4. Varian / Nama Item (berbasis posisi relatif terhadap judul produk / x1 / Rp)
-  let guessedVariant = '';
-  const productIdx = lines.findIndex((l) =>
-    /furinami|kalung|keychain|gantungan|necklace/i.test(l)
-  );
-
-  if (productIdx !== -1) {
-    // Cek baris tepat di bawah judul produk (posisi standar Shopee/TikTok)
-    for (let offset = 1; offset <= 3; offset++) {
-      const cand = lines[productIdx + offset];
-      if (!cand) continue;
-      if (/^(rp|x\d+|live:|seller-signed|no\.|waktu)/i.test(cand)) continue;
-      const cleaned = cleanVariantName(cand);
-      if (cleaned.length >= 2) {
-        guessedVariant = cleaned;
+    const anchorIdx = lines.findIndex((l) => /furinami|kalung|keychain|gantungan|necklace/i.test(l));
+    for (let i = anchorIdx > 0 ? anchorIdx - 1 : lines.length - 1; i >= 0; i--) {
+      const cleaned = lines[i].replace(/[^a-zA-Z0-9._]/g, '');
+      if (cleaned.length >= 3 && !/^(cod|bayar|di|tempat|rincian|pesanan|salin|atur|pengiriman|metode|pembayaran)$/i.test(cleaned)) {
+        username = cleaned;
         break;
       }
     }
   }
-
-  if (!guessedVariant) {
-    const variantLine = lines.find((l) => /,\s*(necklace|keychain|gantungan)/i.test(l));
-    if (variantLine) guessedVariant = cleanVariantName(variantLine);
+  if (username) {
+    document.getElementById('customerName').value = username.toUpperCase();
   }
 
-  // 5. Kategori & Qty
-  const category =
-    lower.includes('keychain') || lower.includes('gantungan')
-      ? 'KEYCHAIN'
-      : 'NECKLACE';
-  const qtyMatch = text.match(/\bx(\d+)\b/i);
-  const qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 1;
+  // 4. Varian (Kotak Merah) + Kategori (Kotak Biru) + Qty (Kotak Hijau)
+  const parsedItems = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const variantMatch = line.match(/([A-Za-z0-9\s\-&+.'()]+?)[,\s]+(necklace|keychain|gantungan)/i);
+    if (variantMatch) {
+      const name = variantMatch[1]
+        .replace(/\b(kalung|handmade|clay|furinami|y2k|gothic)\b/gi, '')
+        .trim()
+        .toUpperCase();
+      const cat = /keychain|gantungan/i.test(variantMatch[2]) ? 'KEYCHAIN' : 'NECKLACE';
 
-  document.getElementById('itemsContainer').innerHTML = '';
-  addItem({
-    name: guessedVariant,
-    category,
-    qty,
-    price: 14000
-  });
+      // Cari qty terdekat di sekitar baris varian / judul produk
+      let qty = 1;
+      const nearby = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 3)).join(' ');
+      const qtyMatch = nearby.match(/\bx\s*(\d+)\b/i) || nearby.match(/\b(\d+)\s*x\b/i);
+      if (qtyMatch) qty = parseInt(qtyMatch[1], 10);
+
+      if (name) {
+        parsedItems.push({ name, category: cat, qty, price: 14000 });
+      }
+    }
+  }
+
+  // Fallback kalau koma tidak terbaca OCR
+  if (parsedItems.length === 0) {
+    const cat = lower.includes('keychain') || lower.includes('gantungan') ? 'KEYCHAIN' : 'NECKLACE';
+    const qtyMatch = text.match(/\bx\s*(\d+)\b/i);
+    const qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 1;
+    parsedItems.push({ name: '', category: cat, qty, price: 14000 });
+  }
+
+  const container = document.getElementById('itemsContainer');
+  container.innerHTML = '';
+  parsedItems.forEach((it) => addItem(it));
 }
 
 async function sendToSheet() {
